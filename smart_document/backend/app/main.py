@@ -32,11 +32,7 @@ from app.agents.db_agent import DBAgent, MissingDBCredentialsError
 from app.services.report_generator import generate_report
 from app.models.schemas import (
     FinalAnalysisResponse, AnalyzeTextRequest, LLMResponse,
-    AppointmentResponse, AppointmentCreate, AppointmentUpdate, PaymentVerifyRequest,
-    ContactResponse, DirectMessageCreate, DirectMessageResponse,
-    LawyerResponse,
     NoteCreate, NoteUpdate, NoteResponse,
-    MessageCreate, MessageResponse, ShareRequest,
     DealCreate, DealResponse, SemanticDiffResponse,
     NegotiateStartRequest, NegotiateChatRequest, NegotiateChatResponse,
     PortfolioAnalyticsResponse, AnalyticsTrendPoint, CounterpartyRiskItem,
@@ -189,8 +185,7 @@ def health():
 # ---------------------------------------------------------------------------
 def get_user_info(request: Request):
     user_id = request.headers.get("x-user-id", "default_user")
-    user_role = request.headers.get("x-user-role", "lawyer")
-    return {"user_id": user_id, "role": user_role}
+    return {"user_id": user_id}
 
 
 async def run_analysis_pipeline(document_id: str, filename: str, text: str, user_id: str = "default_user") -> FinalAnalysisResponse:
@@ -298,7 +293,7 @@ async def upload_pdf(file: UploadFile = File(...), request: Request = None):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are allowed.")
 
-    user_info = get_user_info(request) if request else {"user_id": "default_user", "role": "lawyer"}
+    user_info = get_user_info(request) if request else {"user_id": "default_user"}
 
     try:
         file_bytes = await file.read()
@@ -324,7 +319,7 @@ async def upload_pdf(file: UploadFile = File(...), request: Request = None):
 @app.post("/upload-batch", dependencies=[Depends(verify_api_key)], tags=["Analysis"])
 async def upload_batch(files: list[UploadFile] = File(...), request: Request = None):
     """Uploads multiple PDFs, extracts text, runs analysis for each, links them, and returns a list of results."""
-    user_info = get_user_info(request) if request else {"user_id": "default_user", "role": "lawyer"}
+    user_info = get_user_info(request) if request else {"user_id": "default_user"}
     
     extracted_docs = []
     for file in files:
@@ -647,52 +642,30 @@ async def chat_with_doc(req: ChatRequest, request: Request):
     if is_general:
         user_info = get_user_info(request)
         user_id = user_info["user_id"]
-        user_role = user_info["role"]
         
         db_agent = DBAgent()
         analyses_context = ""
-        lawyer_context = ""
         try:
-            if user_role == "client":
-                analyses = await db_agent.list_shared_analyses(client_id=user_id)
-            else:
-                analyses = await db_agent.list_analyses(user_id=user_id)
+            analyses = await db_agent.list_analyses(user_id=user_id)
             
             if analyses:
                 analyses_context = "Here are the user's uploaded legal documents in their workspace:\n"
                 for a in analyses[:10]:
                     analyses_context += f"- Document: {a.get('filename')}, Type: {a.get('document_type')}, Risk Score: {a.get('risk_score')}/10.0, ID: {a.get('document_id')}\n"
             else:
-                analyses_context = "The user has no legal documents uploaded or shared in their workspace yet.\n"
+                analyses_context = "The user has no legal documents uploaded in their workspace yet.\n"
         except Exception as e:
             logger.error(f"Failed to query analyses context for chatbot: {e}")
             
-        try:
-            contacts = await db_agent.get_contacts(user_id=user_id, role=user_role)
-            if contacts:
-                party_type = "Lawyers" if user_role == "client" else "Clients"
-                lawyer_context = f"Here are the connected {party_type} for this user in their workspace:\n"
-                for c in contacts:
-                    lawyer_context += f"- Name: {c.get('name')}, Email: {c.get('email')}, Phone: {c.get('phone') or 'Not shared'}"
-                    if c.get("specialty"):
-                        lawyer_context += f", Specialty: {c.get('specialty')}"
-                    lawyer_context += f", ID: {c.get('id')}\n"
-            else:
-                party_type = "lawyer" if user_role == "client" else "client"
-                lawyer_context = f"The user does not have any connected {party_type} matched through appointments yet.\n"
-        except Exception as e:
-            logger.error(f"Failed to query contacts context for chatbot: {e}")
-
         system_prompt = (
             "You are LexiconAI's expert AI Legal Assistant. You help users understand legal concepts, "
             "compliance requirements, contract clauses, and platform features. Answer questions clearly, "
             "professionally, and outline standard legal best practices when requested.\n\n"
             "Here is the workspace context of the active user session:\n"
             f"{analyses_context}\n"
-            f"{lawyer_context}\n"
-            "Answer questions using this context if the user asks about their documents, connected lawyers/clients, "
-            "or status updates. If they ask about standard legal concepts (like NDAs, liability, or indemnification), "
-            "provide expert guidance. Advise the user to consult their lawyer for formal legal counsel when appropriate."
+            "Answer questions using this context if the user asks about their documents or "
+            "status updates. If they ask about standard legal concepts (like NDAs, liability, or indemnification), "
+            "provide expert guidance. Advise the user to consult a qualified legal professional for formal legal counsel when appropriate."
         )
     else:
         await ensure_local_files(req.document_id)
@@ -820,75 +793,17 @@ async def list_all_notes(request: Request):
 
 
 # ---------------------------------------------------------------------------
-# Collaboration & Sharing Endpoints
-# ---------------------------------------------------------------------------
-# (Models imported at top of file)
-
-
-class CompleteProfileRequest(BaseModel):
-    name: str
-    role: str  # 'lawyer' or 'client'
-
-@app.post("/messages/{document_id}", dependencies=[Depends(verify_api_key)], tags=["Collaboration"])
-async def send_message(document_id: str, req: MessageCreate, request: Request):
-    user_info = get_user_info(request)
-    db_agent = DBAgent()
-    try:
-        return await db_agent.send_message(
-            document_id=document_id,
-            sender_id=user_info["user_id"],
-            sender_role=user_info["role"],
-            sender_name=req.sender_name,
-            content=req.content
-        )
-    except Exception as e:
-        logger.error(f"Failed to send message: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to send message: {str(e)}")
-
-@app.get("/messages/{document_id}", dependencies=[Depends(verify_api_key)], tags=["Collaboration"])
-async def get_messages(document_id: str):
-    db_agent = DBAgent()
-    try:
-        return await db_agent.get_messages(document_id)
-    except Exception as e:
-        logger.error(f"Failed to get messages: {str(e)}")
-        return []
-
-@app.post("/share/{document_id}", dependencies=[Depends(verify_api_key)], tags=["Collaboration"])
-async def share_document(document_id: str, req: ShareRequest, request: Request):
-    user_info = get_user_info(request)
-    if user_info["role"] != "lawyer":
-        raise HTTPException(status_code=403, detail="Only lawyers can share documents.")
-    db_agent = DBAgent()
-    try:
-        shared = await db_agent.share_document(
-            document_id=document_id,
-            lawyer_id=user_info["user_id"],
-            client_email=req.client_email
-        )
-        return {"success": True, "shared": shared}
-    except ValueError as ve:
-        raise HTTPException(status_code=404, detail=str(ve))
-    except Exception as e:
-        logger.error(f"Failed to share document: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to share document: {str(e)}")
-
-
-# ---------------------------------------------------------------------------
 # List All Analyses (for Dashboard / History / Library)
 # ---------------------------------------------------------------------------
 @app.get("/analyses", dependencies=[Depends(verify_api_key)], tags=["Retrieval"])
 async def list_analyses(user_id: str = None, limit: int = 50, request: Request = None):
-    """Lists all completed analyses, optionally filtered by user_id. Clients see only shared documents."""
-    user_info = get_user_info(request) if request else {"user_id": None, "role": "lawyer"}
+    """Lists all completed analyses, optionally filtered by user_id."""
+    user_info = get_user_info(request) if request else {"user_id": None}
     
     # Try Supabase first
     try:
         db_agent = DBAgent()
-        if user_info["role"] == "client":
-            analyses = await db_agent.list_shared_analyses(client_id=user_info["user_id"])
-        else:
-            analyses = await db_agent.list_analyses(user_id=user_id or user_info["user_id"], limit=limit)
+        analyses = await db_agent.list_analyses(user_id=user_id or user_info["user_id"], limit=limit)
         
         # Include notes count for each analysis
         notes_counts = await db_agent.get_notes_count_map(user_info["user_id"])
@@ -957,461 +872,34 @@ def get_pdf_report(document_id: str):
 
 
 # ---------------------------------------------------------------------------
-# Lawyers and Appointments Endpoints
-# ---------------------------------------------------------------------------
-
-@app.get("/lawyers", response_model=list[LawyerResponse], tags=["Lawyers & Appointments"])
-async def get_lawyers_list():
-    """Retrieve list of all registered lawyers."""
-    db_agent = DBAgent()
-    try:
-        return await db_agent.get_lawyers()
-    except Exception as e:
-        logger.error(f"Failed to fetch lawyers list: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch lawyers list: {str(e)}")
-
-
-@app.get("/appointments", response_model=list[AppointmentResponse], dependencies=[Depends(verify_api_key)], tags=["Lawyers & Appointments"])
-async def get_appointments(request: Request):
-    """Retrieve appointments for the current user."""
-    user_info = get_user_info(request)
-    db_agent = DBAgent()
-    try:
-        return await db_agent.get_appointments(user_id=user_info["user_id"], role=user_info["role"])
-    except Exception as e:
-        logger.error(f"Failed to fetch appointments: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch appointments: {str(e)}")
-
-
-@app.post("/appointments", response_model=AppointmentResponse, dependencies=[Depends(verify_api_key)], tags=["Lawyers & Appointments"])
-async def create_appointment(req: AppointmentCreate, request: Request):
-    """Create a new appointment request. Clients can optionally choose a lawyer or leave blank for auto-assignment."""
-    user_info = get_user_info(request)
-    
-    if user_info["role"] == "client":
-        client_id = user_info["user_id"]
-        lawyer_id = req.lawyer_id  # May be None for auto-assignment
-    elif user_info["role"] == "lawyer":
-        if not req.client_id:
-            raise HTTPException(status_code=400, detail="client_id is required when scheduled by a lawyer.")
-        client_id = req.client_id
-        lawyer_id = user_info["user_id"]
-    else:
-        raise HTTPException(status_code=403, detail="Unauthorized role.")
-        
-    db_agent = DBAgent()
-    
-    # Auto-assign lawyer if not specified (least-busy available lawyer)
-    if not lawyer_id:
-        try:
-            best_lawyer = await db_agent.get_least_busy_lawyer()
-            if not best_lawyer:
-                raise HTTPException(status_code=404, detail="No lawyers are currently available. Please try again later.")
-            lawyer_id = best_lawyer["id"]
-            logger.info(f"🤖 Auto-assigned lawyer: {best_lawyer['name']} ({best_lawyer['id']})")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"Auto-assignment failed: {str(e)}")
-            raise HTTPException(status_code=500, detail=f"Failed to auto-assign lawyer: {str(e)}")
-    
-    # Fetch profiles for names and email notifications
-    client_email = "client@lexicon.com"
-    client_name = "Client"
-    lawyer_email = "lawyer@lexicon.com"
-    lawyer_name = "Lawyer"
-    
-    try:
-        loop = asyncio.get_running_loop()
-        def _fetch_profile(uid):
-            return db_agent.client.table("profiles").select("email, name").eq("id", uid).single().execute()
-            
-        try:
-            c_res = await loop.run_in_executor(None, _fetch_profile, client_id)
-            if c_res.data:
-                client_email = c_res.data.get("email", client_email)
-                client_name = c_res.data.get("name", client_name)
-        except Exception:
-            pass
-            
-        try:
-            l_res = await loop.run_in_executor(None, _fetch_profile, lawyer_id)
-            if l_res.data:
-                lawyer_email = l_res.data.get("email", lawyer_email)
-                lawyer_name = l_res.data.get("name", lawyer_name)
-        except Exception:
-            pass
-    except Exception:
-        pass
-
-    logger.info("📧 SIMULATED APPOINTMENT BOOKING NOTIFICATION EMAILS SENT:")
-    logger.info(f"   To Client: {client_name} <{client_email}>")
-    logger.info(f"   To Lawyer: {lawyer_name} <{lawyer_email}>")
-    logger.info(f"   Subject: Consultation Scheduled: {req.title}")
-    logger.info(f"   Details: {req.appointment_date} at {req.appointment_time} (Google Meet links generated)")
-    
-    try:
-        return await db_agent.create_appointment(
-            client_id=client_id,
-            lawyer_id=lawyer_id,
-            client_name=client_name,
-            lawyer_name=lawyer_name,
-            title=req.title,
-            description=req.description,
-            date=req.appointment_date,
-            time=req.appointment_time,
-            share_phone_with_lawyer=req.share_phone_with_lawyer
-        )
-    except Exception as e:
-        logger.error(f"Failed to schedule appointment: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to schedule appointment: {str(e)}")
-
-
-@app.put("/appointments/{appointment_id}", response_model=AppointmentResponse, dependencies=[Depends(verify_api_key)], tags=["Lawyers & Appointments"])
-async def update_appointment_status(appointment_id: int, req: AppointmentUpdate, request: Request):
-    """Update appointment status (Completed, Cancelled)."""
-    db_agent = DBAgent()
-    try:
-        return await db_agent.update_appointment(appointment_id=appointment_id, status=req.status)
-    except Exception as e:
-        logger.error(f"Failed to update appointment status: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to update appointment: {str(e)}")
-
-
-# ---------------------------------------------------------------------------
-# Payment Integration Endpoints
-# ---------------------------------------------------------------------------
-import hmac
-import httpx
-import base64
-
-@app.post("/payments/create-order/{appointment_id}", tags=["Payments"])
-async def create_payment_order(appointment_id: int):
-    """Creates a Razorpay order for an appointment's consultation fee."""
-    db_agent = DBAgent()
-    
-    # 1. Fetch appointment details
-    try:
-        supabase_client = db_agent.client
-        loop = asyncio.get_running_loop()
-        def _fetch():
-            return supabase_client.table("appointments").select("*").eq("id", appointment_id).single().execute()
-        
-        appt_res = await loop.run_in_executor(None, _fetch)
-        appt = appt_res.data
-        if not appt:
-            raise HTTPException(status_code=404, detail="Appointment not found.")
-    except Exception as e:
-        logger.error(f"Failed to find appointment {appointment_id}: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to find appointment: {str(e)}")
-        
-    # Check if already paid
-    if appt.get("payment_status") == "paid":
-        return {"message": "Appointment already paid", "status": "paid"}
-        
-    # Calculate amount in paise (default is 500.00 INR -> 50000 paise)
-    fee = float(appt.get("consultation_fee") or 500.00)
-    amount_paise = int(fee * 100)
-    
-    # Get Razorpay credentials from environment
-    razorpay_key_id = os.getenv("RAZORPAY_KEY_ID") or os.getenv("Test Key ID") or "rzp_test_T3kbOWjN6XNT4w"
-    razorpay_key_secret = os.getenv("RAZORPAY_KEY_SECRET") or os.getenv("Test Key Secret") or "mrG2DW1dubznFfdqF0NJEygU"
-    
-    if not razorpay_key_id or not razorpay_key_secret:
-         raise HTTPException(status_code=500, detail="Razorpay credentials not configured on backend.")
-         
-    # Call Razorpay API to create an order
-    url = "https://api.razorpay.com/v1/orders"
-    auth_str = f"{razorpay_key_id}:{razorpay_key_secret}"
-    auth_bytes = auth_str.encode('utf-8')
-    auth_b64 = base64.b64encode(auth_bytes).decode('utf-8')
-    
-    headers = {
-        "Authorization": f"Basic {auth_b64}",
-        "Content-Type": "application/json"
-    }
-    
-    payload = {
-        "amount": amount_paise,
-        "currency": "INR",
-        "receipt": f"receipt_appt_{appointment_id}"
-    }
-    
-    async with httpx.AsyncClient() as client:
-        try:
-            response = await client.post(url, json=payload, headers=headers)
-            if response.status_code != 200:
-                logger.error(f"Razorpay Order API error: {response.text}")
-                raise HTTPException(status_code=502, detail=f"Razorpay Order creation failed: {response.text}")
-                
-            order_data = response.json()
-            order_id = order_data["id"]
-        except Exception as e:
-            if isinstance(e, HTTPException):
-                raise
-            logger.error(f"Failed to call Razorpay API: {str(e)}")
-            raise HTTPException(status_code=500, detail=f"Failed to communicate with payment processor: {str(e)}")
-            
-    # Update the appointment in DB with the razorpay_order_id
-    try:
-        await db_agent.update_appointment_payment(
-            appointment_id=appointment_id,
-            payment_status="unpaid",
-            razorpay_order_id=order_id
-        )
-    except Exception as e:
-        logger.error(f"Failed to update appointment with order ID: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to save payment order ID.")
-        
-    return {
-        "order_id": order_id,
-        "amount": amount_paise,
-        "currency": "INR",
-        "key_id": razorpay_key_id
-    }
-
-@app.post("/payments/verify", tags=["Payments"])
-async def verify_payment(req: PaymentVerifyRequest):
-    """Verifies the Razorpay payment signature and updates appointment payment status."""
-    db_agent = DBAgent()
-    
-    # Get Razorpay credentials
-    razorpay_key_secret = os.getenv("RAZORPAY_KEY_SECRET") or os.getenv("Test Key Secret") or "mrG2DW1dubznFfdqF0NJEygU"
-    if not razorpay_key_secret:
-         raise HTTPException(status_code=500, detail="Razorpay credentials not configured on backend.")
-         
-    # Compute signature
-    msg = f"{req.razorpay_order_id}|{req.razorpay_payment_id}"
-    h = hmac.new(
-        razorpay_key_secret.encode('utf-8'),
-        msg.encode('utf-8'),
-        hashlib.sha256
-    )
-    expected_signature = h.hexdigest()
-    
-    # Check if signature matches
-    if not hmac.compare_digest(expected_signature, req.razorpay_signature):
-        # Update status to failed
-        try:
-            await db_agent.update_appointment_payment(
-                appointment_id=req.appointment_id,
-                payment_status="failed"
-            )
-        except Exception:
-            pass
-        raise HTTPException(status_code=400, detail="Invalid payment signature. Verification failed.")
-        
-    # Update status to paid
-    try:
-        updated_appt = await db_agent.update_appointment_payment(
-            appointment_id=req.appointment_id,
-            payment_status="paid",
-            razorpay_payment_id=req.razorpay_payment_id,
-            razorpay_signature=req.razorpay_signature
-        )
-        return {"success": True, "message": "Payment verified successfully", "appointment": updated_appt}
-    except Exception as e:
-        logger.error(f"Failed to update appointment payment status: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to complete payment transaction in database.")
-
-
-
-# ---------------------------------------------------------------------------
 # Auth / Profile Completion Endpoint (Google OAuth)
 # ---------------------------------------------------------------------------
 
+class CompleteProfileRequest(BaseModel):
+    name: str
+
 @app.post("/auth/complete-profile", tags=["Auth"])
 async def complete_profile(req: CompleteProfileRequest, request: Request):
-    """Complete a user's profile after Google OAuth sign-in (set role, insert into role table)."""
+    """Complete a user's profile after Google OAuth sign-in (set name)."""
     user_info = get_user_info(request)
     user_id = user_info["user_id"]
     
     if not user_id or user_id == "default_user":
         raise HTTPException(status_code=401, detail="User is not authenticated.")
     
-    if req.role not in ("lawyer", "client"):
-        raise HTTPException(status_code=400, detail="Role must be 'lawyer' or 'client'.")
-    
     db_agent = DBAgent()
     try:
-        # Fetch user email from profiles
-        loop = asyncio.get_running_loop()
-        def _get_email():
-            return db_agent.client.table("profiles").select("email").eq("id", user_id).single().execute()
-        
-        email_res = await loop.run_in_executor(None, _get_email)
-        email = email_res.data.get("email", "") if email_res.data else ""
-        
         profile = await db_agent.complete_profile(
             user_id=user_id,
-            email=email,
-            name=req.name,
-            role=req.role
+            name=req.name
         )
-        logger.info(f"✅ Profile completed for {user_id}: role={req.role}, name={req.name}")
+        logger.info(f"✅ Profile completed for {user_id}: name={req.name}")
         return {"success": True, "profile": profile}
     except Exception as e:
         logger.error(f"Failed to complete profile: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to complete profile: {str(e)}")
 
 
-# ---------------------------------------------------------------------------
-# Email Share Endpoint
-# ---------------------------------------------------------------------------
-
-class EmailShareRequest(BaseModel):
-    recipient_email: str
-
-def send_real_email(recipient_email: str, subject: str, body_text: str) -> bool:
-    import smtplib
-    from email.mime.text import MIMEText
-    from email.mime.multipart import MIMEMultipart
-    
-    smtp_host = os.getenv("SMTP_HOST")
-    smtp_port = os.getenv("SMTP_PORT")
-    smtp_user = os.getenv("SMTP_USER")
-    smtp_password = os.getenv("SMTP_PASSWORD")
-    smtp_sender = os.getenv("SMTP_SENDER", smtp_user or "noreply@lexiconai.com")
-    
-    if not smtp_host or not smtp_user or not smtp_password:
-        logger.info("SMTP configuration missing in .env — skipping real email delivery.")
-        return False
-        
-    try:
-        port = int(smtp_port) if smtp_port else 587
-        msg = MIMEMultipart()
-        msg["From"] = smtp_sender
-        msg["To"] = recipient_email
-        msg["Subject"] = subject
-        msg.attach(MIMEText(body_text, "plain", "utf-8"))
-        
-        server = smtplib.SMTP(smtp_host, port, timeout=10)
-        server.starttls()
-        server.login(smtp_user, smtp_password)
-        server.sendmail(smtp_sender, [recipient_email], msg.as_string())
-        server.quit()
-        logger.info(f"📬 REAL SMTP EMAIL SENT to: {recipient_email}")
-        return True
-    except Exception as ex:
-        logger.error(f"Failed to deliver SMTP email: {str(ex)}", exc_info=True)
-        return False
-
-@app.post("/share-email/{document_id}", dependencies=[Depends(verify_api_key)], tags=["Collaboration"])
-async def share_analysis_email(document_id: str, req: EmailShareRequest, request: Request):
-    """Generates and shares a summary brief, attempting real SMTP delivery, falling back to simulated logger."""
-    user_info = get_user_info(request)
-    
-    await ensure_local_files(document_id)
-    json_path = os.path.join(UPLOADS_DIR, f"{document_id}.json")
-    if not os.path.exists(json_path):
-        raise HTTPException(status_code=404, detail="Analysis results not found.")
-        
-    try:
-        with open(json_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            
-        summary = data.get("summary", {})
-        risks = data.get("risks", [])
-        metadata = data.get("metadata", {})
-        risk_score = data.get("risk_score", 0.0)
-        
-        brief = (
-            f"Dear Recipient,\n\n"
-            f"Here is the Legal Document Analysis Brief shared by a Lexicon AI platform member.\n\n"
-            f"--------------------------------------------------\n"
-            f"DOCUMENT DETAILS\n"
-            f"--------------------------------------------------\n"
-            f"Document: {data.get('filename', 'Untitled PDF')}\n"
-            f"Type: {metadata.get('document_type', 'Unknown')}\n"
-            f"Parties: {', '.join(metadata.get('parties', ['Unknown']))}\n"
-            f"Overall Risk Score: {risk_score}/10.0\n\n"
-            f"--------------------------------------------------\n"
-            f"EXECUTIVE SUMMARY\n"
-            f"--------------------------------------------------\n"
-            f"{summary.get('tldr', 'No summary available.')}\n\n"
-            f"--------------------------------------------------\n"
-            f"KEY FINDINGS & RISKS ({len(risks)} flag(s))\n"
-            f"--------------------------------------------------\n"
-        )
-        
-        for idx, risk in enumerate(risks[:5]):
-            brief += f"{idx+1}. [{risk.get('severity', 'Medium')}] {risk.get('title', 'Risk')}: {risk.get('description', '')}\n"
-            
-        if len(risks) > 5:
-            brief += f"...and {len(risks) - 5} more risks in the full report.\n"
-            
-        brief += (
-            f"\n--------------------------------------------------\n"
-            f"Please log in to your Lexicon AI portal to view the full interactive report, redline clauses, and chat with counsel.\n\n"
-            f"Best regards,\n"
-            f"Lexicon AI Systems"
-        )
-        
-        # Deliver email
-        email_subject = f"Legal Analysis Brief - {data.get('filename', 'Untitled PDF')}"
-        sent_real = send_real_email(req.recipient_email, email_subject, brief)
-        
-        if not sent_real:
-            logger.info(f"📧 SIMULATED EMAIL SENT to: {req.recipient_email}")
-            logger.info(f"   Subject: {email_subject}")
-            logger.info(f"   Sender: {user_info['user_id']} ({user_info['role']})")
-            
-        return {
-            "success": True,
-            "recipient": req.recipient_email,
-            "brief": brief,
-            "real_delivered": sent_real
-        }
-    except Exception as e:
-        logger.error(f"Failed to export analysis by email: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to export email brief: {str(e)}")
-
-
-# ---------------------------------------------------------------------------
-# Contacts & Direct Messaging Endpoints
-# ---------------------------------------------------------------------------
-
-@app.get("/contacts", response_model=list[ContactResponse], dependencies=[Depends(verify_api_key)], tags=["Messaging"])
-async def get_contacts(request: Request):
-    """Get contacts for the current user based on appointment relationships."""
-    user_info = get_user_info(request)
-    db_agent = DBAgent()
-    try:
-        return await db_agent.get_contacts(user_id=user_info["user_id"], role=user_info["role"])
-    except Exception as e:
-        logger.error(f"Failed to fetch contacts: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch contacts: {str(e)}")
-
-
-@app.get("/direct-messages/{contact_id}", dependencies=[Depends(verify_api_key)], tags=["Messaging"])
-async def get_direct_messages(contact_id: str, request: Request):
-    """Get direct messages between the current user and a contact."""
-    user_info = get_user_info(request)
-    db_agent = DBAgent()
-    try:
-        return await db_agent.get_direct_messages(user_id=user_info["user_id"], contact_id=contact_id)
-    except Exception as e:
-        logger.error(f"Failed to fetch direct messages: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch messages: {str(e)}")
-
-
-@app.post("/direct-messages/{contact_id}", dependencies=[Depends(verify_api_key)], tags=["Messaging"])
-async def send_direct_message(contact_id: str, req: DirectMessageCreate, request: Request):
-    """Send a direct message to a contact."""
-    user_info = get_user_info(request)
-    display_name = request.headers.get("x-user-name", "User")
-    db_agent = DBAgent()
-    try:
-        return await db_agent.send_direct_message(
-            sender_id=user_info["user_id"],
-            receiver_id=contact_id,
-            sender_name=display_name,
-            sender_role=user_info["role"],
-            content=req.content
-        )
-    except Exception as e:
-        logger.error(f"Failed to send direct message: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to send message: {str(e)}")
 # ---------------------------------------------------------------------------
 # Advanced Contract Intelligence Endpoints
 # ---------------------------------------------------------------------------
@@ -1618,12 +1106,9 @@ async def get_portfolio_analytics(request: Request):
         analyses = []
         try:
             # Fetch list of analyses
-            if user_info["role"] == "client":
-                analyses = await db_agent.list_shared_analyses(client_id=user_info["user_id"])
-            else:
-                if user_info["user_id"] == "default_user":
-                    raise ValueError("default_user requires local storage fallback")
-                analyses = await db_agent.list_analyses(user_id=user_info["user_id"])
+            if user_info["user_id"] == "default_user":
+                raise ValueError("default_user requires local storage fallback")
+            analyses = await db_agent.list_analyses(user_id=user_info["user_id"])
         except Exception as e:
             logger.warning(f"Database error in analytics: {e}. Falling back to local file storage scan.")
             analyses = []
@@ -1749,7 +1234,7 @@ async def get_portfolio_analytics(request: Request):
             parties = det.get("metadata", {}).get("parties", [])
             risk_score = float(det.get("risk_score", 0.0) or 0.0)
             
-            valid_parties = [p for p in parties if p.lower() not in ("user", "client", "lawyer", "unknown")]
+            valid_parties = [p for p in parties if p.lower() not in ("user", "unknown")]
             if not valid_parties:
                 valid_parties = ["General Counterparties"]
                 
@@ -1782,6 +1267,3 @@ async def get_portfolio_analytics(request: Request):
     except Exception as e:
         logger.error(f"Failed to calculate portfolio analytics: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to load analytics: {str(e)}")
-
-# Force rebuild trigger for Render deployment
-

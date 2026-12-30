@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import Shell from "@/components/layout/Shell";
 import { useAuth } from "@/lib/AuthContext";
-import { supabase } from "@/lib/supabase";
 import { useTranslation } from "@/lib/LanguageContext";
 import { 
   getAnalysis, 
@@ -11,16 +10,8 @@ import {
   getNotes, 
   saveNote, 
   deleteNote,
-  shareDocument,
-  getMessages,
-  sendMessage,
-  shareAnalysisByEmail,
   uploadDocument,
-  createAppointment,
-  chatWithDocument,
-  getAppointments,
-  getLawyers,
-  sendDirectMessage
+  chatWithDocument
 } from "@/lib/api";
 import { 
   ZoomIn, 
@@ -34,18 +25,14 @@ import {
   ArrowRight,
   AlertCircle,
   Columns,
-  Share2,
   Trash2,
   Plus,
   X,
   CheckCircle2,
-  Calendar,
   Send,
-  Mail,
   Bot,
   User,
   Clock,
-  Video,
   ChevronRight,
   Activity,
   Maximize2
@@ -208,7 +195,7 @@ const renderFormattedContent = (content) => {
 export default function DocumentAnalysisPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, userRole } = useAuth();
+  const { user } = useAuth();
   const { lang, t } = useTranslation();
   
   // Split Screen Adjustable Width state
@@ -225,25 +212,12 @@ export default function DocumentAnalysisPage() {
   const [error, setError] = useState("");
 
   // Tabs state
-  const [activeTab, setActiveTab] = useState("overview"); // overview, chatbot, discussion, notes, clauses
+  const [activeTab, setActiveTab] = useState("overview"); // overview, chatbot, notes, clauses
 
   // Notes state
   const [notes, setNotes] = useState([]);
   const [newNote, setNewNote] = useState("");
   const [loadingNotes, setLoadingNotes] = useState(false);
-
-  // Sharing state
-  const [showShareModal, setShowShareModal] = useState(false);
-  const [shareEmail, setShareEmail] = useState("");
-  const [sharing, setSharing] = useState(false);
-  const [shareSuccess, setShareSuccess] = useState("");
-  const [shareError, setShareError] = useState("");
-
-  // Email brief export states
-  const [showEmailModal, setShowEmailModal] = useState(false);
-  const [emailRecipient, setEmailRecipient] = useState("");
-  const [sendingEmail, setSendingEmail] = useState(false);
-  const [emailSuccess, setEmailSuccess] = useState("");
 
   // Related upload states
   const [uploadingRelated, setUploadingRelated] = useState(false);
@@ -261,151 +235,6 @@ export default function DocumentAnalysisPage() {
   const [botInput, setBotInput] = useState("");
   const [botTyping, setBotTyping] = useState(false);
   const botEndRef = useRef(null);
-
-  // Discussion / Messaging states
-  const [chatMessages, setChatMessages] = useState([]);
-  const [chatInput, setChatInput] = useState("");
-  const [chatLoading, setChatLoading] = useState(false);
-  const chatEndRef = useRef(null);
-
-  // Chat scheduling panel state
-  const [showScheduleForm, setShowScheduleForm] = useState(false);
-  const [meetTitle, setMeetTitle] = useState("");
-  const [meetDate, setMeetDate] = useState("");
-  const [meetTime, setMeetTime] = useState("");
-
-  // Send to Lawyer / Auto-share states
-  const [showShareChatModal, setShowShareChatModal] = useState(false);
-  const [sharingToChat, setSharingToChat] = useState(false);
-  const [shareChatSuccess, setShareChatSuccess] = useState("");
-  const [shareChatError, setShareChatError] = useState("");
-  
-  // Inline booking form states (if no appointment scheduled)
-  const [needsBooking, setNeedsBooking] = useState(false);
-  const [lawyersList, setLawyersList] = useState([]);
-  const [selectedLawyerId, setSelectedLawyerId] = useState("");
-  const [bookingDate, setBookingDate] = useState("");
-  const [bookingTime, setBookingTime] = useState("");
-  const [bookingSlots, setBookingSlots] = useState([]);
-
-  useEffect(() => {
-    if (selectedLawyerId) {
-      const selectedLawyer = lawyersList.find(l => l.id === selectedLawyerId);
-      if (selectedLawyer && selectedLawyer.available_slots) {
-        setBookingSlots(selectedLawyer.available_slots.split(",").map(s => s.trim()));
-      } else {
-        setBookingSlots(["09:00", "10:00", "11:00", "14:00", "15:00", "16:00"]);
-      }
-    } else {
-      setBookingSlots(["09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00"]);
-    }
-    setBookingTime("");
-  }, [selectedLawyerId, lawyersList]);
-
-  const handleSendToLawyer = async () => {
-    setSharingToChat(true);
-    setShareChatSuccess("");
-    setShareChatError("");
-    setNeedsBooking(false);
-    setShowShareChatModal(true);
-    
-    try {
-      // 1. Fetch appointments
-      const appts = await getAppointments();
-      const upcoming = appts.filter(a => 
-        (a.status === "scheduled" || a.status === "accepted") && 
-        a.lawyer_id
-      );
-      
-      if (upcoming.length > 0) {
-        // We have an upcoming appointment! Send to direct chat.
-        const appt = upcoming[0];
-        const lawyerId = appt.lawyer_id;
-        
-        const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Client";
-        const msgContent = `📄 [ATTACHMENT: ANALYSIS REPORT]\n` +
-          `Document: ${analysis?.filename || "Contract"}\n` +
-          `Risk Score: ${riskScore}/10.0\n` +
-          `Summary: ${summary?.tldr || summary?.main_summary || "No summary available."}\n` +
-          `View Report: ${window.location.origin}/analysis/${activeId}`;
-        
-        // Send direct message
-        await sendDirectMessage(lawyerId, msgContent);
-        // Also send to document discussion if possible
-        try {
-          await sendMessage(activeId, msgContent, userRole, displayName);
-        } catch (e) {
-          console.error("Failed to post to doc discussion thread:", e);
-        }
-        
-        setShareChatSuccess(t("successSentLawyer", "analysis"));
-        setTimeout(() => setShowShareChatModal(false), 3000);
-      } else {
-        // No upcoming appointment found. Must book first.
-        setNeedsBooking(true);
-        // Fetch lawyers list
-        const lawyersData = await getLawyers();
-        setLawyersList(lawyersData || []);
-      }
-    } catch (err) {
-      console.error("Failed to share with lawyer:", err);
-      setShareChatError(t("errorLoad", "appointments"));
-    } finally {
-      setSharingToChat(false);
-    }
-  };
-
-  const handleBookAndShare = async (e) => {
-    e.preventDefault();
-    if (!selectedLawyerId || !bookingDate || !bookingTime) return;
-    
-    setSharingToChat(true);
-    setShareChatSuccess("");
-    setShareChatError("");
-    
-    try {
-      // 1. Create appointment
-      const apptTitle = `Consultation: ${analysis?.filename || "Contract Analysis"}`;
-      const apptDescription = `Scheduled automatically when sharing analysis for ${analysis?.filename || "Contract"}`;
-      
-      await createAppointment({
-        lawyer_id: selectedLawyerId,
-        title: apptTitle,
-        description: apptDescription,
-        appointment_date: bookingDate,
-        appointment_time: bookingTime,
-        share_phone_with_lawyer: true
-      });
-      
-      // 2. Send report analysis to chat
-      const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Client";
-      const msgContent = `📄 [ATTACHMENT: ANALYSIS REPORT]\n` +
-        `Document: ${analysis?.filename || "Contract"}\n` +
-        `Risk Score: ${riskScore}/10.0\n` +
-        `Summary: ${summary?.tldr || summary?.main_summary || "No summary available."}\n` +
-        `View Report: ${window.location.origin}/analysis/${activeId}`;
-        
-      await sendDirectMessage(selectedLawyerId, msgContent);
-      
-      // Also send to doc discussion
-      try {
-        await sendMessage(activeId, msgContent, userRole, displayName);
-      } catch (e) {
-        console.error("Failed to post to doc discussion thread:", e);
-      }
-      
-      setShareChatSuccess(t("successBookShared", "analysis"));
-      setTimeout(() => {
-        setShowShareChatModal(false);
-        setNeedsBooking(false);
-      }, 3000);
-    } catch (err) {
-      console.error("Failed to book and share:", err);
-      setShareChatError(t("errorUpdate", "appointments"));
-    } finally {
-      setSharingToChat(false);
-    }
-  };
 
   // Scroll to bottom helper
   const scrollToRef = (ref) => {
@@ -442,19 +271,6 @@ export default function DocumentAnalysisPage() {
       ]);
       setAnalysis(analysisData);
       setDocumentText(textData || "");
-      
-      // Auto-populate default email address for exports
-      if (userRole === "client" && user?.id) {
-        // Find lawyer email
-        const { data } = await supabase
-          .from("clients")
-          .select("lawyers(email)")
-          .eq("id", user.id)
-          .single();
-        if (data && data.lawyers) {
-          setEmailRecipient(data.lawyers.email);
-        }
-      }
     } catch (err) {
       console.error("Failed to fetch analysis details:", err);
       setError("Failed to load analysis. Please check your network connection.");
@@ -476,19 +292,6 @@ export default function DocumentAnalysisPage() {
     }
   };
 
-  // Fetch collaboration chat messages
-  const fetchChatMessages = async () => {
-    setChatLoading(true);
-    try {
-      const msgs = await getMessages(activeId);
-      setChatMessages(msgs || []);
-    } catch (err) {
-      console.error("Failed to load chat messages:", err);
-    } finally {
-      setChatLoading(false);
-    }
-  };
-
   // Trigger loads on ID change
   useEffect(() => {
     if (activeId) {
@@ -501,16 +304,12 @@ export default function DocumentAnalysisPage() {
     if (activeTab === "notes" && activeId) {
       fetchSharedNotes();
     }
-    if (activeTab === "discussion" && activeId) {
-      fetchChatMessages();
-    }
   }, [activeTab, activeId]);
 
   // Auto scroll chat interfaces
   useEffect(() => {
     if (activeTab === "chatbot") scrollToRef(botEndRef);
-    if (activeTab === "discussion") scrollToRef(chatEndRef);
-  }, [botMessages, chatMessages, botTyping, activeTab]);
+  }, [botMessages, botTyping, activeTab]);
 
   // Handle Note Addition
   const handleAddNote = async (e) => {
@@ -533,46 +332,6 @@ export default function DocumentAnalysisPage() {
       fetchSharedNotes();
     } catch (err) {
       console.error("Failed to delete note:", err);
-    }
-  };
-
-  // Handle Document Sharing Modal submit
-  const handleShareSubmit = async (e) => {
-    e.preventDefault();
-    if (!shareEmail.trim()) return;
-    setSharing(true);
-    setShareSuccess("");
-    setShareError("");
-    try {
-      await shareDocument(activeId, shareEmail);
-      setShareSuccess(`${t("successShared", "analysis")} (${shareEmail})`);
-      setShareEmail("");
-      setTimeout(() => setShowShareModal(false), 2000);
-    } catch (err) {
-      setShareError(err.response?.data?.detail || "Sharing failed.");
-    } finally {
-      setSharing(false);
-    }
-  };
-
-  // Handle Email Brief Export submit
-  const handleEmailExportSubmit = async (e) => {
-    e.preventDefault();
-    if (!emailRecipient.trim()) return;
-    setSendingEmail(true);
-    setEmailSuccess("");
-    try {
-      await shareAnalysisByEmail(activeId, emailRecipient);
-      setEmailSuccess(`${t("successExported", "analysis")} (${emailRecipient})`);
-      setTimeout(() => {
-        setShowEmailModal(false);
-        setEmailSuccess("");
-      }, 2500);
-    } catch (err) {
-      console.error("Email share failed:", err);
-      alert("Failed to export email brief. Please try again.");
-    } finally {
-      setSendingEmail(false);
     }
   };
 
@@ -670,150 +429,6 @@ export default function DocumentAnalysisPage() {
     }
   };
 
-  // Handle Discussion Chat send
-  const handleChatSend = async (e) => {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-
-    const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "User";
-    try {
-      await sendMessage(activeId, chatInput, userRole, displayName);
-      setChatInput("");
-      fetchChatMessages();
-    } catch (err) {
-      console.error("Failed to send message:", err);
-    }
-  };
-
-  // Handle appointment scheduling from chat discussion panel
-  const handleInChatSchedule = async (e) => {
-    e.preventDefault();
-    if (!meetTitle.trim() || !meetDate || !meetTime) return;
-
-    const formattedRequest = `[APPOINTMENT_REQUEST: ${meetTitle} | Date: ${meetDate} | Time: ${meetTime}]`;
-    const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "User";
-
-    try {
-      await sendMessage(activeId, formattedRequest, userRole, displayName);
-      setShowScheduleForm(false);
-      setMeetTitle("");
-      setMeetDate("");
-      setMeetTime("");
-      fetchChatMessages();
-    } catch (err) {
-      console.error("Failed to send schedule message:", err);
-    }
-  };
-
-  // Accept Appointment inside Chat message
-  const handleAcceptAppointment = async (apptText, senderId) => {
-    // Parse: "[APPOINTMENT_REQUEST: Title | Date: YYYY-MM-DD | Time: HH:MM]"
-    try {
-      const cleanText = apptText.replace("[APPOINTMENT_REQUEST:", "").replace("]", "");
-      const [titlePart, datePart, timePart] = cleanText.split("|");
-      const title = titlePart.trim();
-      const date = datePart.replace("Date:", "").trim();
-      const time = timePart.replace("Time:", "").trim();
-
-      // Create appointment in appointments table
-      await createAppointment({
-        lawyer_id: user.id, // Current lawyer is accepting
-        title: `Consultation: ${title}`,
-        description: `Scheduled via Document Discussion Thread`,
-        appointment_date: date,
-        appointment_time: time
-      });
-
-      // Post confirmation message to chat
-      const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "User";
-      const confirmationMsg = `[APPOINTMENT_CONFIRMED: ${title} | Date: ${date} | Time: ${time}]`;
-      await sendMessage(activeId, confirmationMsg, userRole, displayName);
-      
-      fetchChatMessages();
-      alert(t("successAccepted", "appointments"));
-    } catch (err) {
-      console.error("Failed to accept appointment:", err);
-      alert(t("errorUpdate", "appointments"));
-    }
-  };
-
-  // Render structured appointment cards inside chat message bubbles
-  const renderChatMessage = (msg) => {
-    const isRequest = msg.content.startsWith("[APPOINTMENT_REQUEST:");
-    const isConfirmed = msg.content.startsWith("[APPOINTMENT_CONFIRMED:");
-
-    if (isRequest) {
-      const cleanText = msg.content.replace("[APPOINTMENT_REQUEST:", "").replace("]", "");
-      const [titlePart, datePart, timePart] = cleanText.split("|");
-      const title = titlePart.trim();
-      const date = datePart.replace("Date:", "").trim();
-      const time = timePart.replace("Time:", "").trim();
-
-      return (
-        <div className="bg-purple-50/70 border border-purple-200 rounded-md p-4 text-[12px] text-primary space-y-2.5 max-w-sm shadow-xs font-sans">
-          <div className="flex items-start gap-2.5">
-            <Calendar className="w-5 h-5 text-purple-600 shrink-0 mt-0.5" />
-            <div>
-              <h5 className="font-bold text-purple-950">{t("meetingRequestTitle", "analysis")}</h5>
-              <p className="text-[11px] text-text-secondary mt-0.5">{title}</p>
-            </div>
-          </div>
-          <div className="flex flex-col gap-1 text-[11px] bg-white p-2 border border-purple-100 rounded text-text-secondary">
-            <p><span className="font-semibold text-purple-900">{t("dateLabel", "analysis")}</span> {date}</p>
-            <p><span className="font-semibold text-purple-900">{t("timeLabel", "analysis")}</span> {time}</p>
-          </div>
-          {userRole === "lawyer" ? (
-            <div className="flex items-center gap-2 justify-end">
-              <button
-                onClick={() => handleAcceptAppointment(msg.content, msg.sender_id)}
-                className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded text-[10px] font-bold shadow-xs transition-colors"
-              >
-                {t("acceptBtn", "analysis")}
-              </button>
-            </div>
-          ) : (
-            <div className="text-[10px] italic text-purple-700/80">{t("pendingApproval", "analysis")}</div>
-          )}
-        </div>
-      );
-    }
-
-    if (isConfirmed) {
-      const cleanText = msg.content.replace("[APPOINTMENT_CONFIRMED:", "").replace("]", "");
-      const [titlePart, datePart, timePart] = cleanText.split("|");
-      const title = titlePart.trim();
-      const date = datePart.replace("Date:", "").trim();
-      const time = timePart.replace("Time:", "").trim();
-
-      return (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-md p-4 text-[12px] text-primary space-y-3 max-w-sm shadow-xs font-sans">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-            <div>
-              <h5 className="font-bold text-emerald-950">{t("confirmedTitle", "analysis")}</h5>
-              <p className="text-[11px] text-emerald-900 mt-0.5">{title}</p>
-            </div>
-          </div>
-          <div className="flex flex-col gap-1 text-[11px] bg-white p-2 border border-emerald-100 rounded text-text-secondary">
-            <p><span className="font-semibold text-emerald-800">{t("dateLabel", "analysis")}</span> {date}</p>
-            <p><span className="font-semibold text-emerald-800">{t("timeLabel", "analysis")}</span> {time}</p>
-          </div>
-          <a
-            href="https://meet.google.com/new"
-            target="_blank"
-            rel="noreferrer"
-            className="w-full flex items-center justify-center gap-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold shadow-xs transition-colors text-center"
-          >
-            <Video className="w-3.5 h-3.5" />
-            <span>{t("joinMeeting", "analysis")}</span>
-          </a>
-        </div>
-      );
-    }
-
-    return <div className="text-[12.5px] whitespace-pre-wrap">{renderFormattedContent(msg.content)}</div>;
-  };
-
   // Primary loader states
   if (loading && !analysis) {
     return (
@@ -848,34 +463,6 @@ export default function DocumentAnalysisPage() {
               <Download className="w-3.5 h-3.5" />
               <span>{t("downloadReport", "analysis")}</span>
             </button>
-
-            <button 
-              onClick={() => setShowEmailModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-border hover:bg-slate-50 rounded text-[11px] font-semibold text-text-secondary hover:text-primary transition-colors shadow-xs"
-            >
-              <Mail className="w-3.5 h-3.5 text-purple-600" />
-              <span>{t("emailBrief", "analysis")}</span>
-            </button>
-
-            {userRole === "client" && (
-              <button 
-                onClick={handleSendToLawyer}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-border hover:bg-slate-50 rounded text-[11px] font-semibold text-text-secondary hover:text-primary transition-colors shadow-xs"
-              >
-                <Send className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{t("sendToLawyer", "analysis")}</span>
-              </button>
-            )}
-            
-            {userRole === "lawyer" && (
-              <button 
-                onClick={() => setShowShareModal(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-light rounded text-[11px] font-semibold text-white transition-colors shadow-xs"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>{t("shareWithClient", "analysis")}</span>
-              </button>
-            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -999,7 +586,6 @@ export default function DocumentAnalysisPage() {
               {[
                 { id: "overview", label: t("overview", "analysis"), icon: AlertCircle },
                 { id: "chatbot", label: t("chatbot", "analysis"), icon: Bot },
-                { id: "discussion", label: t("discussion", "analysis"), icon: MessageSquare },
                 { id: "notes", label: t("notes", "analysis"), icon: FileText },
                 { id: "clauses", label: t("clauses", "analysis"), icon: Activity }
               ].map(tab => {
@@ -1163,121 +749,7 @@ export default function DocumentAnalysisPage() {
                 </div>
               )}
 
-              {/* TAB 3: DISCUSSION & SCHEDULING (Communication thread) */}
-              {activeTab === "discussion" && (
-                <div className="flex-1 flex flex-col min-h-0">
-                  {/* Messages list */}
-                  <div className="flex-1 overflow-y-auto space-y-4 pr-1 mb-4 bg-white border border-border rounded-lg p-4 min-h-0 select-text">
-                    {chatMessages.length === 0 ? (
-                      <div className="text-center py-12 text-text-muted italic text-[11px] font-sans">
-                        {t("chatEmpty", "analysis")}
-                      </div>
-                    ) : (
-                      chatMessages.map(msg => {
-                        const isOwn = msg.sender_id === user?.id;
-                        return (
-                          <div key={msg.id} className={`flex gap-2.5 max-w-[85%] ${isOwn ? "ml-auto flex-row-reverse" : "self-start"}`}>
-                            <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 border text-[10px] font-bold ${
-                              isOwn ? "bg-primary text-white border-primary" : "bg-emerald-50 border-emerald-100 text-emerald-800"
-                            }`}>
-                              {msg.sender_name?.substring(0, 2).toUpperCase() || "ME"}
-                            </div>
-                            <div className="space-y-1">
-                              <span className="text-[9px] text-text-secondary font-semibold block">{msg.sender_name} ({msg.sender_role === "lawyer" ? t("lawyer", "login") : t("client", "login")})</span>
-                              <div className={`p-3 rounded-md text-[12px] leading-relaxed shadow-xs ${
-                                isOwn 
-                                  ? "bg-primary text-white rounded-tr-none" 
-                                  : "bg-slate-50 border border-border text-primary rounded-tl-none"
-                              }`}>
-                                {renderChatMessage(msg)}
-                              </div>
-                              <span className="text-[8px] text-text-muted block text-right">
-                                {msg.created_at ? new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ""}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                    <div ref={chatEndRef} />
-                  </div>
-
-                  {/* Scheduling popover panel inside chat tab */}
-                  {showScheduleForm && (
-                    <form onSubmit={handleInChatSchedule} className="bg-purple-50/50 border border-purple-200 rounded-lg p-4 mb-3 space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-200 shrink-0 select-none">
-                      <div className="flex items-center justify-between border-b border-purple-200/50 pb-1">
-                        <span className="text-[11px] font-bold text-purple-900 flex items-center gap-1">
-                          <Calendar className="w-3.5 h-3.5" />
-                          <span>{t("meetingRequestTitle", "analysis")}</span>
-                        </span>
-                        <button type="button" onClick={() => setShowScheduleForm(false)} className="text-purple-900 text-xs">✕</button>
-                      </div>
-                      <div className="space-y-2">
-                        <input
-                          type="text"
-                          required
-                          placeholder={t("topicPlaceholder", "appointments")}
-                          value={meetTitle}
-                          onChange={(e) => setMeetTitle(e.target.value)}
-                          className="w-full px-2.5 py-1.5 border border-purple-200/60 rounded text-xs bg-white focus:outline-none"
-                        />
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="date"
-                            required
-                            value={meetDate}
-                            onChange={(e) => setMeetDate(e.target.value)}
-                            className="w-full px-2.5 py-1.5 border border-purple-200/60 rounded text-xs bg-white focus:outline-none"
-                          />
-                          <input
-                            type="time"
-                            required
-                            value={meetTime}
-                            onChange={(e) => setMeetTime(e.target.value)}
-                            className="w-full px-2.5 py-1.5 border border-purple-200/60 rounded text-xs bg-white focus:outline-none"
-                          />
-                        </div>
-                      </div>
-                      <button
-                        type="submit"
-                        className="w-full py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded text-[11px] font-bold shadow-xs transition-colors"
-                      >
-                        {t("requestApptCard", "analysis")}
-                      </button>
-                    </form>
-                  )}
-
-                  {/* Chat input forms and schedule trigger */}
-                  <form onSubmit={handleChatSend} className="flex gap-2 shrink-0 select-none items-center">
-                    {userRole === "client" && (
-                      <button
-                        type="button"
-                        onClick={() => setShowScheduleForm(!showScheduleForm)}
-                        title={t("scheduleCallBtn", "analysis")}
-                        className="p-2 bg-purple-100 hover:bg-purple-200 text-purple-700 rounded transition-colors shrink-0"
-                      >
-                        <Calendar className="w-4 h-4" />
-                      </button>
-                    )}
-                    <input
-                      type="text"
-                      placeholder={t("chatInputPlaceholderSec", "analysis")}
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      className="flex-1 px-3 py-2 border border-border rounded text-[13px] bg-white focus:outline-none focus:border-primary"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!chatInput.trim()}
-                      className="px-3 py-2 bg-primary hover:bg-primary-light text-white rounded transition-colors disabled:opacity-50"
-                    >
-                      <Send className="w-4 h-4" />
-                    </button>
-                  </form>
-                </div>
-              )}
-
-              {/* TAB 4: COLLABORATIVE SHARED NOTES */}
+              {/* TAB 3: NOTES */}
               {activeTab === "notes" && (
                 <div className="flex flex-col flex-1 min-h-0 space-y-4">
                   {/* Notes Feed */}
@@ -1372,269 +844,6 @@ export default function DocumentAnalysisPage() {
         </div>
 
       </div>
-
-      {/* Share Document Overlay Modal */}
-      {showShareModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-none">
-          <div className="bg-white border border-border rounded-lg shadow-xl max-w-md w-full overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="p-5 border-b border-border flex items-center justify-between bg-slate-50">
-              <h3 className="font-semibold text-primary text-[14px] flex items-center gap-1.5">
-                <Share2 className="w-4 h-4 text-primary" />
-                <span>{t("sharingWithClientTitle", "analysis")}</span>
-              </h3>
-              <button 
-                onClick={() => { setShowShareModal(false); setShareError(""); setShareSuccess(""); }}
-                className="text-text-muted hover:text-primary transition-colors text-xs"
-              >
-                ✕
-              </button>
-            </div>
-            
-            <form onSubmit={handleShareSubmit} className="p-5 space-y-4">
-              <p className="text-[12px] text-text-secondary leading-relaxed">
-                {t("shareModalDesc", "analysis")}
-              </p>
-              
-              {shareSuccess && (
-                <div className="p-3 bg-risk-green-light border border-risk-green/20 rounded flex items-center gap-2 text-[12px] text-risk-green">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{shareSuccess}</span>
-                </div>
-              )}
-              {shareError && (
-                <div className="p-3 bg-risk-red-light border border-risk-red/20 rounded flex items-center gap-2 text-[12px] text-risk-red">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{shareError}</span>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-text-secondary uppercase">{t("clientEmailLabel", "analysis")}</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="client@example.com"
-                  value={shareEmail}
-                  onChange={(e) => setShareEmail(e.target.value)}
-                  className="w-full px-3 py-2 border border-border rounded text-[13px] bg-background focus:outline-none focus:border-primary transition-colors"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => { setShowShareModal(false); setShareError(""); setShareSuccess(""); }}
-                  className="px-3 py-2 border border-border rounded text-[12px] text-text-secondary hover:text-primary transition-colors"
-                >
-                  {t("cancel", "common")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={sharing || !shareEmail.trim()}
-                  className="px-4 py-2 bg-primary text-white rounded text-[12px] font-semibold hover:bg-primary-light transition-colors disabled:opacity-50"
-                >
-                  {sharing ? t("sharingStatus", "analysis") : t("shareSubmitBtn", "analysis")}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Export Email Brief Overlay Modal */}
-      {showEmailModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-none">
-          <div className="bg-white border border-border rounded-lg shadow-xl max-w-md w-full overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="p-5 border-b border-border flex items-center justify-between bg-slate-50">
-              <h3 className="font-semibold text-primary text-[14px] flex items-center gap-1.5">
-                <Mail className="w-4 h-4 text-purple-600" />
-                <span>{t("exportBriefTitle", "analysis")}</span>
-              </h3>
-              <button 
-                onClick={() => { setShowEmailModal(false); setEmailSuccess(""); }}
-                className="text-text-muted hover:text-primary transition-colors text-xs"
-              >
-                ✕
-              </button>
-            </div>
-            
-            <form onSubmit={handleEmailExportSubmit} className="p-5 space-y-4">
-              <p className="text-[12px] text-text-secondary leading-relaxed">
-                {t("exportBriefDesc", "analysis")}
-              </p>
-              
-              {emailSuccess && (
-                <div className="p-3 bg-risk-green-light border border-risk-green/20 rounded flex items-center gap-2 text-[12px] text-risk-green">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{t("successExported", "analysis")}</span>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-text-secondary uppercase">{t("recipientEmailLabel", "analysis")}</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="recipient@example.com"
-                  value={emailRecipient}
-                  onChange={(e) => setEmailRecipient(e.target.value)}
-                  className="w-full px-3 py-2 border border-border rounded text-[13px] bg-background focus:outline-none focus:border-primary transition-colors"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => { setShowEmailModal(false); setEmailSuccess(""); }}
-                  className="px-3 py-2 border border-border rounded text-[12px] text-text-secondary hover:text-primary transition-colors"
-                >
-                  {t("cancel", "common")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={sendingEmail || !emailRecipient.trim()}
-                  className="px-4 py-2 bg-primary text-white rounded text-[12px] font-semibold hover:bg-primary-light transition-colors disabled:opacity-50 flex items-center gap-1"
-                >
-                  {sendingEmail ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>{t("exportingStatus", "analysis")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{t("exportSubmitBtn", "analysis")}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Send/Share to Lawyer Chat Modal */}
-      {showShareChatModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-none animate-in fade-in duration-200">
-          <div className="bg-white border border-border rounded-lg shadow-xl max-w-md w-full overflow-hidden animate-in zoom-in-95 duration-200">
-            <div className="p-5 border-b border-border flex items-center justify-between bg-slate-50">
-              <h3 className="font-semibold text-primary text-[14px] flex items-center gap-1.5">
-                <Send className="w-4 h-4 text-emerald-600" />
-                <span>{t("sendToLawyerTitle", "analysis")}</span>
-              </h3>
-              <button 
-                onClick={() => { setShowShareChatModal(false); setShareChatError(""); setShareChatSuccess(""); setNeedsBooking(false); }}
-                className="text-text-muted hover:text-primary transition-colors text-xs"
-              >
-                ✕
-              </button>
-            </div>
-            
-            <div className="p-5 space-y-4">
-              {shareChatSuccess && (
-                <div className="p-3 bg-risk-green-light border border-risk-green/20 rounded flex items-center gap-2 text-[12px] text-risk-green animate-in slide-in-from-top-1 duration-200">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{shareChatSuccess}</span>
-                </div>
-              )}
-              {shareChatError && (
-                <div className="p-3 bg-risk-red-light border border-risk-red/20 rounded flex items-center gap-2 text-[12px] text-risk-red animate-in slide-in-from-top-1 duration-200">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{shareChatError}</span>
-                </div>
-              )}
-
-              {needsBooking ? (
-                <form onSubmit={handleBookAndShare} className="space-y-4">
-                  <div className="bg-amber-50 border border-amber-200/50 p-3.5 rounded text-[12px] text-amber-800 leading-relaxed space-y-1">
-                    <span className="font-bold flex items-center gap-1">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>{t("noApptFoundTitle", "analysis")}</span>
-                    </span>
-                    <p>{t("noUpcomingConsultationDesc", "analysis")}</p>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold text-text-secondary uppercase">{t("chooseLawyerLabel", "analysis")}</label>
-                    <select
-                      required
-                      value={selectedLawyerId}
-                      onChange={(e) => setSelectedLawyerId(e.target.value)}
-                      className="w-full px-3 py-2 border border-border rounded text-[13px] bg-background focus:outline-none focus:border-primary transition-colors"
-                    >
-                      <option value="">{t("chooseCounsel", "analysis")}</option>
-                      {lawyersList.map(l => (
-                        <option key={l.id} value={l.id}>{l.name} {l.specialty ? `(${l.specialty})` : ""}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-text-secondary uppercase">{t("selectDateLabel", "analysis")}</label>
-                      <input
-                        type="date"
-                        required
-                        value={bookingDate}
-                        onChange={(e) => setBookingDate(e.target.value)}
-                        className="w-full px-3 py-2 border border-border rounded text-[13px] bg-white focus:outline-none focus:border-primary transition-all"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-text-secondary uppercase">{t("selectTimeSlot", "appointments")}</label>
-                      <select
-                        required
-                        value={bookingTime}
-                        onChange={(e) => setBookingTime(e.target.value)}
-                        className="w-full px-3 py-2 border border-border rounded text-[13px] bg-white focus:outline-none focus:border-primary transition-all"
-                      >
-                        <option value="">{t("slotSelect", "analysis")}</option>
-                        {bookingSlots.map((s, idx) => (
-                          <option key={idx} value={s}>{s}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-3 pt-2 border-t border-border mt-4">
-                    <button
-                      type="button"
-                      onClick={() => { setShowShareChatModal(false); setNeedsBooking(false); }}
-                      className="px-3 py-2 border border-border rounded text-[12px] text-text-secondary hover:text-primary transition-colors"
-                    >
-                      {t("cancel", "common")}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={sharingToChat || !selectedLawyerId || !bookingDate || !bookingTime}
-                      className="px-4 py-2 bg-primary text-white rounded text-[12px] font-semibold hover:bg-primary-light transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-sm"
-                    >
-                      {sharingToChat ? (
-                        <>
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          <span>{t("sharingStatus", "analysis")}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Calendar className="w-3.5 h-3.5" />
-                          <span>{t("scheduleAndSend", "analysis")}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div className="space-y-4 py-2 text-center">
-                  <div className="flex justify-center">
-                    <RefreshCw className="w-8 h-8 text-primary animate-spin" />
-                  </div>
-                  <p className="text-[13px] text-text-secondary">{t("checkingApptStatus", "analysis")}</p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
     </Shell>
   );

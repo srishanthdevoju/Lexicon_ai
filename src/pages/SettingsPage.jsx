@@ -2,7 +2,6 @@ import React, { useState, useEffect } from "react";
 import Shell from "@/components/layout/Shell";
 import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabase";
-import { updateProfilePhone, updateLawyerSlots } from "@/lib/api";
 import { useTranslation } from "@/lib/LanguageContext";
 import { 
   User, 
@@ -14,27 +13,23 @@ import {
   Copy, 
   Check, 
   Save,
-  Clock,
   CheckCircle,
   AlertCircle
 } from "lucide-react";
 
 export default function SettingsPage() {
-  const { user, userRole } = useAuth();
+  const { user } = useAuth();
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [profile, setProfile] = useState({
     name: user?.user_metadata?.full_name || user?.email?.split("@")[0] || "User",
-    role: userRole === "client" ? t("clientRole", "settings") : t("counselRole", "settings"),
+    role: t("counselRole", "settings"),
     firm: t("firmPlaceholder", "settings"),
     email: user?.email || "user@example.com",
     phone: ""
   });
 
-  // Predefined time slots for lawyers
-  const [availableSlots, setAvailableSlots] = useState(["09:00", "10:00", "11:00", "14:00", "15:00", "16:00"]);
-  const [newSlot, setNewSlot] = useState("");
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState("");
   const [error, setError] = useState("");
@@ -45,7 +40,7 @@ export default function SettingsPage() {
       try {
         const { data: profData } = await supabase
           .from("profiles")
-          .select("phone, role, name")
+          .select("phone, name")
           .eq("id", user.id)
           .single();
         if (profData) {
@@ -53,30 +48,14 @@ export default function SettingsPage() {
             ...p,
             phone: profData.phone || "",
             name: profData.name || p.name,
-            role: profData.role === "client" ? t("clientRole", "settings") : t("counselRole", "settings")
           }));
         }
       } catch (e) {
         console.error("Failed to load profiles:", e);
       }
-
-      if (userRole === "lawyer") {
-        try {
-          const { data: lawData } = await supabase
-            .from("lawyers")
-            .select("available_slots")
-            .eq("id", user.id)
-            .single();
-          if (lawData && lawData.available_slots) {
-            setAvailableSlots(lawData.available_slots.split(",").map(s => s.trim()));
-          }
-        } catch (e) {
-          console.error("Failed to load lawyers availability:", e);
-        }
-      }
     }
     loadData();
-  }, [user, userRole]);
+  }, [user]);
 
   const apiToken = "lex_live_" + (user?.id?.replace(/-/g, "").substring(0, 32) || "demo_token");
 
@@ -92,14 +71,9 @@ export default function SettingsPage() {
     setSuccess("");
     setError("");
     try {
-      // 1. Update phone number
-      await updateProfilePhone(profile.phone);
-      
-      // 2. If lawyer, update availability slots
-      if (userRole === "lawyer") {
-        await updateLawyerSlots(availableSlots.join(","));
-      }
-      
+      await supabase.auth.updateUser({
+        data: { full_name: profile.name }
+      });
       setSuccess(t("successSaved", "settings"));
       setTimeout(() => setSuccess(""), 4000);
     } catch (err) {
@@ -200,64 +174,6 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
-
-          {/* LAWYER ONLY: Predefined Available Time Slots */}
-          {userRole === "lawyer" && (
-            <div className="bg-white border border-border rounded shadow-sm overflow-hidden animate-in fade-in duration-200">
-              <div className="p-5 border-b border-border flex items-center gap-2 bg-primary-50/30">
-                <Clock className="w-4 h-4 text-primary" />
-                <h3 className="font-semibold text-[14px] text-primary">{t("timeSlotsTitle", "settings")}</h3>
-              </div>
-              
-              <div className="p-6 space-y-4 text-[12px]">
-                <p className="text-text-secondary text-[11px] leading-relaxed">
-                  {t("timeSlotsSubtitle", "settings")}
-                </p>
-                
-                <div className="flex flex-wrap gap-2 pt-2">
-                  {availableSlots.map((slot, idx) => (
-                    <span 
-                      key={idx} 
-                      className="inline-flex items-center gap-1.5 px-3 py-1 bg-primary-100/60 border border-primary/10 rounded-full text-xs font-semibold text-primary"
-                    >
-                      <span>{slot}</span>
-                      <button 
-                        type="button" 
-                        onClick={() => setAvailableSlots(prev => prev.filter((_, i) => i !== idx))}
-                        className="text-text-muted hover:text-risk-red font-bold font-mono text-[11px] pl-1"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                  {availableSlots.length === 0 && (
-                    <span className="text-[11px] text-text-muted italic">{t("noSlots", "settings")}</span>
-                  )}
-                </div>
-                
-                <div className="flex items-center gap-2 pt-2 max-w-xs">
-                  <input 
-                    type="time" 
-                    value={newSlot}
-                    onChange={(e) => setNewSlot(e.target.value)}
-                    className="px-3 py-1.5 border border-border rounded text-[13px] bg-white focus:outline-none focus:border-primary"
-                  />
-                  <button 
-                    type="button" 
-                    onClick={() => {
-                      if (newSlot && !availableSlots.includes(newSlot)) {
-                        setAvailableSlots(prev => [...prev, newSlot].sort());
-                        setNewSlot("");
-                      }
-                    }}
-                    className="px-4 py-2 bg-primary text-white font-medium rounded text-[12px] hover:bg-primary-light transition-colors shadow-xs"
-                  >
-                    {t("addSlotBtn", "settings")}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Security Config */}
           <div className="bg-white border border-border rounded shadow-sm overflow-hidden">

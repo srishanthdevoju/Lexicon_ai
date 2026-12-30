@@ -38,7 +38,7 @@ export default function Shell({ children }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { id: docId } = useParams();
-  const { user, signOut, userRole } = useAuth();
+  const { user, signOut } = useAuth();
   
   // Translation hook
   const { lang, setLang, t } = useTranslation();
@@ -545,18 +545,6 @@ export default function Shell({ children }) {
                   </Link>
 
                   <Link
-                    to={`/messages/${docId}`}
-                    className={`flex items-center gap-2.5 px-3 py-2 rounded text-[13px] font-medium transition-colors ${
-                      location.pathname.startsWith("/messages")
-                        ? "bg-primary-100 text-primary font-semibold"
-                        : "text-text-secondary hover:bg-primary-50 hover:text-primary"
-                    }`}
-                  >
-                    <MessageSquare className="w-4 h-4 text-emerald-600" />
-                    <span>{t("collaborationChat", "nav")}</span>
-                  </Link>
-
-                  <Link
                     to={`/split-view?docA=${docId}`}
                     className={`flex items-center gap-2.5 px-3 py-2 rounded text-[13px] font-medium transition-colors hover:bg-primary-50 hover:text-primary ${
                       location.pathname.startsWith("/split-view") ? "bg-primary-100 text-primary font-semibold" : "text-text-secondary"
@@ -575,7 +563,7 @@ export default function Shell({ children }) {
                     {t("workspace", "common")}
                   </div>
                   <h4 className="font-semibold text-[14px] mt-1 text-primary">LexiconAI</h4>
-                  <p className="text-[11px] text-text-secondary">{userRole === "client" ? t("clientPortal", "common") : t("platform", "common")}</p>
+                  <p className="text-[11px] text-text-secondary">{t("platform", "common")}</p>
                 </div>
 
                 <hr className="border-border" />
@@ -639,30 +627,6 @@ export default function Shell({ children }) {
                   >
                     <FileText className="w-4 h-4 text-amber-600" />
                     <span>{t("notes", "nav")}</span>
-                  </Link>
-
-                  <Link
-                    to="/messages"
-                    className={`flex items-center gap-2.5 px-3 py-2 rounded text-[13px] font-medium transition-colors ${
-                      location.pathname === "/messages"
-                        ? "bg-primary-100 text-primary font-semibold"
-                        : "text-text-secondary hover:bg-primary-50 hover:text-primary"
-                    }`}
-                  >
-                    <MessageSquare className="w-4 h-4 text-emerald-600" />
-                    <span>{t("messages", "nav")}</span>
-                  </Link>
-
-                  <Link
-                    to="/appointments"
-                    className={`flex items-center gap-2.5 px-3 py-2 rounded text-[13px] font-medium transition-colors ${
-                      location.pathname === "/appointments"
-                        ? "bg-primary-100 text-primary font-semibold"
-                        : "text-text-secondary hover:bg-primary-50 hover:text-primary"
-                    }`}
-                  >
-                    <Calendar className="w-4 h-4 text-purple-600" />
-                    <span>{t("appointments", "nav")}</span>
                   </Link>
 
                   <Link

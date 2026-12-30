@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import Shell from "@/components/layout/Shell";
-import { useAuth } from "@/lib/AuthContext";
 import { useTranslation } from "@/lib/LanguageContext";
 import { listAnalyses } from "@/lib/api";
 import { 
@@ -17,7 +16,6 @@ import {
 
 export default function DocumentLibrary() {
   const navigate = useNavigate();
-  const { userRole } = useAuth();
   const { t } = useTranslation();
   const [analyses, setAnalyses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -108,16 +106,14 @@ export default function DocumentLibrary() {
           <div className="bg-white border border-border rounded p-16 flex flex-col items-center justify-center text-center shadow-sm">
             <FileText className="w-12 h-12 text-text-muted mb-4" />
             <h3 className="font-semibold text-[15px] text-primary mb-1">
-              {searchTerm ? t("noDocsFound", "library") : userRole === "client" ? t("noDocsShared", "library") : t("emptyLibrary", "library")}
+              {searchTerm ? t("noDocsFound", "library") : t("emptyLibrary", "library")}
             </h3>
             <p className="text-[13px] text-text-secondary max-w-md">
               {searchTerm 
                 ? t("tryDifferentSearch", "library")
-                : userRole === "client"
-                  ? t("clientNoDocs", "library")
-                  : t("lawyerNoDocs", "library")}
+                : t("lawyerNoDocs", "library")}
             </p>
-            {!searchTerm && userRole !== "client" && (
+            {!searchTerm && (
               <button
                 onClick={() => navigate("/upload")}
                 className="mt-4 px-5 py-2 bg-primary text-white text-[13px] font-medium rounded hover:bg-primary-light transition-colors"

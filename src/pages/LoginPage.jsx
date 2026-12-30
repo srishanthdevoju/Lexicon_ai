@@ -1,14 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
-import { completeProfile } from "@/lib/api";
-import { Scale, Lock, AtSign, ArrowRight, HelpCircle, Globe, AlertCircle, UserPlus, Briefcase, Users, User } from "lucide-react";
+import { Scale, Lock, AtSign, ArrowRight, HelpCircle, Globe, AlertCircle, UserPlus, User } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useTranslation } from "@/lib/LanguageContext";
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { signInWithGoogle, signInWithEmail, signUpWithEmail, isAuthenticated, loading, profileComplete, updateUserRole, user } = useAuth();
+  const { signInWithGoogle, signInWithEmail, signUpWithEmail, isAuthenticated, loading } = useAuth();
   const { lang, setLang, t } = useTranslation();
 
   const [email, setEmail] = useState("");
@@ -17,31 +16,18 @@ export default function LoginPage() {
   const [isSignUp, setIsSignUp] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
-  const [selectedRole, setSelectedRole] = useState("lawyer");
   const [fullName, setFullName] = useState("");
   
   // OTP signup verification states
   const [showOtpStep, setShowOtpStep] = useState(false);
   const [otpCode, setOtpCode] = useState("");
 
-  // Google OAuth role selection states
-  const [showRoleSelection, setShowRoleSelection] = useState(false);
-  const [roleSelectionRole, setRoleSelectionRole] = useState("client");
-  const [roleSelectionName, setRoleSelectionName] = useState("");
-  const [roleSelectionSubmitting, setRoleSelectionSubmitting] = useState(false);
-
-  // Redirect if already authenticated AND profile is complete
+  // Redirect if already authenticated
   useEffect(() => {
     if (isAuthenticated && !loading) {
-      if (profileComplete) {
-        navigate("/dashboard");
-      } else {
-        // Show role selection for Google OAuth users who haven't set up their profile
-        setShowRoleSelection(true);
-        setRoleSelectionName(user?.user_metadata?.full_name || user?.user_metadata?.name || "");
-      }
+      navigate("/dashboard");
     }
-  }, [isAuthenticated, loading, profileComplete, navigate, user]);
+  }, [isAuthenticated, loading, navigate]);
 
   const handleGoogleSignIn = async () => {
     setError("");
@@ -94,8 +80,7 @@ export default function LoginPage() {
       if (isSignUp) {
         const metadata = {
           full_name: fullName.trim() ? fullName : email.split("@")[0],
-          name: fullName.trim() ? fullName : email.split("@")[0],
-          role: selectedRole
+          name: fullName.trim() ? fullName : email.split("@")[0]
         };
         const data = await signUpWithEmail(email, password, metadata);
         if (data?.session) {
@@ -135,132 +120,6 @@ export default function LoginPage() {
       setIsSubmitting(false);
     }
   };
-
-  const handleRoleSelectionSubmit = async (e) => {
-    e.preventDefault();
-    if (!roleSelectionName.trim()) return;
-
-    setRoleSelectionSubmitting(true);
-    setError("");
-    try {
-      // 1. Update Supabase auth metadata
-      await updateUserRole(roleSelectionRole, roleSelectionName.trim());
-
-      // 2. Complete profile on backend (insert into lawyers/clients table)
-      await completeProfile(roleSelectionName.trim(), roleSelectionRole);
-
-      setShowRoleSelection(false);
-      navigate("/dashboard");
-    } catch (err) {
-      console.error("Role selection error:", err);
-      setError(getErrorMessage(err));
-    } finally {
-      setRoleSelectionSubmitting(false);
-    }
-  };
-
-  // ─── Google OAuth Role Selection Screen ───────────────────────────
-  if (showRoleSelection) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4 font-sans select-none antialiased py-12">
-        {/* Title & Subtitle */}
-        <div className="flex flex-col items-center text-center mb-8">
-          <div className="flex items-center gap-2 mb-1.5">
-            <Scale className="w-5 h-5 text-primary" strokeWidth={2.5} />
-            <span className="font-bold text-lg tracking-tight uppercase text-primary">LexiconAI</span>
-          </div>
-          <p className="text-xs text-text-secondary font-medium tracking-wide uppercase">{t("platform", "common")}</p>
-        </div>
-
-        <div className="w-full max-w-[420px] bg-white rounded border border-border p-8 shadow-sm">
-          <div className="space-y-6">
-            <div className="space-y-1.5">
-              <h2 className="text-xl font-semibold text-primary tracking-tight">{t("completeProfile", "login")}</h2>
-              <p className="text-[13px] text-text-secondary">
-                {t("profileWelcome", "login")}
-              </p>
-            </div>
-
-            {error && (
-              <div className="flex items-center gap-2 p-3 bg-risk-red-light border border-risk-red/15 rounded text-[12px] text-risk-red">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleRoleSelectionSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">
-                  {t("yourName", "login")}
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-text-muted absolute left-3 top-2.5" />
-                  <input
-                    type="text"
-                    required
-                    placeholder={t("enterFullName", "login")}
-                    value={roleSelectionName}
-                    onChange={(e) => setRoleSelectionName(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 border border-border rounded text-[13px] text-primary placeholder-text-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all bg-white"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">
-                  {t("accountType", "login")}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRoleSelectionRole("lawyer")}
-                    className={`flex items-center justify-center gap-2 py-2.5 px-3 border rounded text-[12px] font-medium transition-all ${
-                      roleSelectionRole === "lawyer"
-                        ? "border-primary bg-primary-100 text-primary"
-                        : "border-border bg-white text-text-secondary hover:border-primary/40"
-                    }`}
-                  >
-                    <Briefcase className="w-3.5 h-3.5" />
-                    <span>{t("lawyer", "login")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRoleSelectionRole("client")}
-                    className={`flex items-center justify-center gap-2 py-2.5 px-3 border rounded text-[12px] font-medium transition-all ${
-                      roleSelectionRole === "client"
-                        ? "border-primary bg-primary-100 text-primary"
-                        : "border-border bg-white text-text-secondary hover:border-primary/40"
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    <span>{t("client", "login")}</span>
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={roleSelectionSubmitting || !roleSelectionName.trim()}
-                className="w-full py-2 px-4 bg-primary hover:bg-primary-light text-white text-[13px] font-medium rounded flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-              >
-                {roleSelectionSubmitting ? (
-                  <>
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                    <span>{t("settingUp", "login")}</span>
-                  </>
-                ) : (
-                  <>
-                    <ArrowRight className="w-4 h-4" />
-                    <span>{t("continueDashboard", "login")}</span>
-                  </>
-                )}
-              </button>
-            </form>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   // ─── OTP Verification Screen ──────────────────────────────────────
   if (showOtpStep) {
@@ -492,41 +351,6 @@ export default function LoginPage() {
                 />
               </div>
             </div>
-
-            {/* Role Selector (sign up only) */}
-            {isSignUp && (
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">
-                  {t("accountType", "login")}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedRole("lawyer")}
-                    className={`flex items-center justify-center gap-2 py-2 px-3 border rounded text-[12px] font-medium transition-all ${
-                      selectedRole === "lawyer"
-                        ? "border-primary bg-primary-100 text-primary"
-                        : "border-border bg-white text-text-secondary hover:border-primary/40"
-                    }`}
-                  >
-                    <Briefcase className="w-3.5 h-3.5" />
-                    <span>{t("lawyer", "login")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedRole("client")}
-                    className={`flex items-center justify-center gap-2 py-2 px-3 border rounded text-[12px] font-medium transition-all ${
-                      selectedRole === "client"
-                        ? "border-primary bg-primary-100 text-primary"
-                        : "border-border bg-white text-text-secondary hover:border-primary/40"
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    <span>{t("client", "login")}</span>
-                  </button>
-                </div>
-              </div>
-            )}
 
             {/* Remember Me (sign in only) */}
             {!isSignUp && (

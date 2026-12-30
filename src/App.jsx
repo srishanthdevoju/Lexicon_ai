@@ -17,10 +17,8 @@ import RiskAssessmentPage from "@/pages/RiskAssessmentPage";
 import LegalAIChatbot from "@/pages/LegalAIChatbot";
 import HistoryPage from "@/pages/HistoryPage";
 import NotesPage from "@/pages/NotesPage";
-import MessagingPage from "@/pages/MessagingPage";
 import SplitViewPage from "@/pages/SplitViewPage";
 import SettingsPage from "@/pages/SettingsPage";
-import AppointmentsPage from "@/pages/AppointmentsPage";
 import NegotiationSandbox from "@/pages/NegotiationSandbox";
 import AnalyticsPage from "@/pages/AnalyticsPage";
 
@@ -69,11 +67,8 @@ export default function App() {
           <Route path="/chat/:id" element={<ProtectedRoute><LegalAIChatbot /></ProtectedRoute>} />
           <Route path="/history" element={<ProtectedRoute><HistoryPage /></ProtectedRoute>} />
           <Route path="/notes" element={<ProtectedRoute><NotesPage /></ProtectedRoute>} />
-          <Route path="/messages" element={<ProtectedRoute><MessagingPage /></ProtectedRoute>} />
-          <Route path="/messages/:documentId" element={<ProtectedRoute><MessagingPage /></ProtectedRoute>} />
           <Route path="/split-view" element={<ProtectedRoute><SplitViewPage /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
-          <Route path="/appointments" element={<ProtectedRoute><AppointmentsPage /></ProtectedRoute>} />
           <Route path="/negotiate" element={<ProtectedRoute><NegotiationSandbox /></ProtectedRoute>} />
           <Route path="/analytics" element={<ProtectedRoute><AnalyticsPage /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
